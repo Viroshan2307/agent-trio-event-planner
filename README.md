@@ -15,7 +15,7 @@ After Workhorse, Devil's Advocate checks the draft and the server independently 
 
 ## Judge demo
 
-Create a College workshop for 100 guests with a ₹30,000 limit. After the reviewed plan appears, enter 120 in **What if guest count changes?** and choose **Preview cost without AI**. Fixed costs stay fixed, per-guest costs scale, and the exact budget shortfall appears. Choose **Repair plan with Workhorse** to request a revised plan and a final review. The preview needs no model call; repair and review do.
+Create a College workshop for 100 guests with a ₹30,000 limit. After the reviewed plan appears, enter 120 in **What if guest count changes?** and choose **Preview cost without AI**. Fixed costs stay fixed, per-guest costs scale, and the exact budget shortfall appears. Choose **Repair plan with Workhorse** to update the planning tasks and draft for the new guest count, then get a final review. The preview needs no model call; repair and review do.
 
 The schedule can identify a resource per activity. Two activities can overlap when both identify different resources; missing resource information is conservatively treated as a possible conflict. Fixed quantity lines can identify `guestCoverage` to flag too few items when attendance grows.
 
