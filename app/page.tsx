@@ -12,6 +12,8 @@ export default function Planner() {
 
   const [plan, setPlan] = useState<Plan | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [review, setReview] = useState<{ approved: boolean; issues: string[]; risks: string[] } | null>(null);
+  const [revision, setRevision] = useState<Draft | null>(null);
   const [message, setMessage] = useState('');
   const pending = useRef<AbortController | null>(null);
 
@@ -20,6 +22,8 @@ export default function Planner() {
     setBrief(null);
     setPlan(null);
     setDraft(null);
+    setReview(null);
+    setRevision(null);
     setMessage('');
   }
 
@@ -61,9 +65,35 @@ export default function Planner() {
         return;
       }
       setDraft(nextDraft);
-      setMessage('');
+      setMessage('Devil’s Advocate is reviewing…');
+      await runReview(nextBrief, result, nextDraft, controller);
     } catch {
       if (!controller.signal.aborted) setMessage('Could not reach the planner. Please try again.');
+    }
+  }
+
+  async function runReview(nextBrief: EventBrief, nextPlan: Plan, currentDraft: Draft, controller: AbortController, revisedOnce = false) {
+    try {
+      const response = await fetch('/api/review', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brief: nextBrief, plan: nextPlan, draft: currentDraft }), signal: controller.signal });
+      const result = await response.json();
+      if (controller.signal.aborted) return;
+      if (!response.ok) { setMessage(result.error || 'Review failed.'); return; }
+      setReview(result);
+      if (revisedOnce) { setMessage(result.approved ? 'Review complete: revised plan approved.' : 'Review complete: revised plan still needs attention.'); return; }
+      if (result.approved) { setMessage('Review complete: plan approved.'); return; }
+      if (!result.issues.length) { setMessage('Review complete: needs manual attention.'); return; }
+      setMessage('Workhorse is revising the draft…');
+      const revisionResponse = await fetch('/api/revise', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brief: nextBrief, plan: nextPlan, draft: currentDraft, issues: result.issues }), signal: controller.signal });
+      const revised = await revisionResponse.json();
+      if (controller.signal.aborted) return;
+      if (!revisionResponse.ok) { setMessage(revised.error || 'Revision failed.'); return; }
+      setRevision(revised);
+      setMessage('Devil’s Advocate is checking the revision…');
+      await runReview(nextBrief, nextPlan, revised, controller, true);
+    } catch {
+      if (!controller.signal.aborted) setMessage('Review could not finish. The draft is still available; retry the review.');
     }
   }
 
@@ -79,7 +109,7 @@ export default function Planner() {
         <label>Event date<input type="date" name="date" required /></label>
         <label>Budget (₹)<input type="number" name="budget" placeholder="25,000" min="0.01" step="0.01" required /></label>
         <label>Guest count<input type="number" name="guests" placeholder="50" min="1" step="1" required /></label>
-        <button>Create summary <span aria-hidden="true">→</span></button>
+        <button>Create plan <span aria-hidden="true">→</span></button>
       </form>
       <div role="status" aria-live="polite">{brief && <article>
         <h2>Event summary</h2>
@@ -99,7 +129,17 @@ export default function Planner() {
         <p>Total: {currency.format(draft.total)} · Remaining: {currency.format(draft.remaining)}</p>
         <h3>Checklist</h3>
         <ul>{draft.checklist.map((item, i) => <li key={i}><strong>{item.task}</strong> · {item.owner} · Due {item.dueDate}</li>)}</ul>
-      </article>}</div>
+      </article>}
+      {review && <article><h2>Devil’s Advocate review</h2><p>{review.approved ? 'Approved' : 'Changes requested'}</p>
+        {review.issues.length > 0 && <><h3>Issues</h3><ul>{review.issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul></>}
+        {review.risks.length > 0 && <><h3>Risks</h3><ul>{review.risks.map((risk, i) => <li key={i}>{risk}</li>)}</ul></>}
+      </article>}
+      {revision && <article><h2>Revised plan</h2><h3>Schedule</h3><ol>{revision.schedule.map((slot, i) => <li key={i}>{slot.start}–{slot.end} · {slot.activity}</li>)}</ol>
+        <h3>Budget</h3><ul>{revision.budget.map((line, i) => <li key={i}>{line.item}: {currency.format(line.subtotal)}</li>)}</ul>
+        <p>Total: {currency.format(revision.total)} · Remaining: {currency.format(revision.remaining)}</p>
+        <h3>Checklist</h3><ul>{revision.checklist.map((item, i) => <li key={i}>{item.task} · {item.owner} · Due {item.dueDate}</li>)}</ul>
+      </article>}
+      {draft && plan && brief && <button type="button" onClick={() => { const controller = new AbortController(); pending.current = controller; setMessage('Devil’s Advocate is reviewing…'); runReview(brief, plan, revision || draft, controller); }}>Retry review</button>}</div>
     </section>
   </main>;
 }
