@@ -18,7 +18,7 @@ class PlannerTest(unittest.TestCase):
                 status=502, json={"error": "Workhorse could not produce a valid draft."}
             ))
             page.goto(os.getenv("PLANNER_URL", "http://localhost:3000"))
-            submit = page.get_by_role("button", name="Create summary")
+            submit = page.get_by_role("button", name="Create plan")
             summary = page.get_by_role("status")
             submit.click()
             self.assertEqual(page.locator("form :invalid").count(), 4)
