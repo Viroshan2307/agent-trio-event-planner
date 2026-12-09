@@ -20,7 +20,8 @@ export async function POST(request: Request) {
     const inspected = inspectDraft(result, brief);
     if (!inspected.draft) throw new Error('Invalid draft');
     return Response.json(inspected.draft);
-  } catch {
+  } catch (error) {
+    console.error('Workhorse draft failed:', error instanceof Error ? error.message : 'unknown error');
     return Response.json({ error: 'Workhorse could not produce a valid draft.' }, { status: 502 });
   }
 }
