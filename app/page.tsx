@@ -2,7 +2,7 @@
 
 import { useRef, useState, type FormEvent } from 'react';
 
-import { eventTypes, type EventBrief, type Plan } from './planning';
+import { eventTypes, type Draft, type EventBrief, type Plan } from './planning';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 });
 const calendar = new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'UTC' });
@@ -11,6 +11,7 @@ export default function Planner() {
   const [brief, setBrief] = useState<EventBrief | null>(null);
 
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [message, setMessage] = useState('');
   const pending = useRef<AbortController | null>(null);
 
@@ -18,6 +19,7 @@ export default function Planner() {
     pending.current?.abort();
     setBrief(null);
     setPlan(null);
+    setDraft(null);
     setMessage('');
   }
 
@@ -47,6 +49,18 @@ export default function Planner() {
         return;
       }
       setPlan(result);
+      setMessage('Preparing the Workhorse draft…');
+      const draftResponse = await fetch('/api/workhorse', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brief: nextBrief, plan: result }), signal: controller.signal,
+      });
+      const nextDraft = await draftResponse.json();
+      if (controller.signal.aborted) return;
+      if (!draftResponse.ok) {
+        setMessage(nextDraft.error);
+        return;
+      }
+      setDraft(nextDraft);
       setMessage('');
     } catch {
       if (!controller.signal.aborted) setMessage('Could not reach the planner. Please try again.');
@@ -76,6 +90,15 @@ export default function Planner() {
         <ol>{plan.tasks.map((task, i) => <li key={i}><strong>{task.title}</strong> — {task.detail}</li>)}</ol>
         <h3>Assumptions</h3>
         {plan.assumptions.length ? <ul>{plan.assumptions.map((item, i) => <li key={i}>{item}</li>)}</ul> : <p>None listed.</p>}
+      </article>}
+      {draft && <article><h2>Workhorse draft</h2>
+        <h3>Schedule</h3>
+        <ol>{draft.schedule.map((slot, i) => <li key={i}>{slot.start}–{slot.end} · {slot.activity}</li>)}</ol>
+        <h3>Itemized budget</h3>
+        <ul>{draft.budget.map((line, i) => <li key={i}><strong>{line.item}</strong> · {line.pricing} · {line.quantity} × {currency.format(line.unitCost)}{line.pricing === 'per-guest' && brief && ` × ${brief.guests} guests`} = {currency.format(line.subtotal)}</li>)}</ul>
+        <p>Total: {currency.format(draft.total)} · Remaining: {currency.format(draft.remaining)}</p>
+        <h3>Checklist</h3>
+        <ul>{draft.checklist.map((item, i) => <li key={i}><strong>{item.task}</strong> · {item.owner} · Due {item.dueDate}</li>)}</ul>
       </article>}</div>
     </section>
   </main>;
