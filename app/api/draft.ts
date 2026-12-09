@@ -19,11 +19,11 @@ export function inspectDraft(value: unknown, brief: EventBrief): { valid: boolea
     for (const earlier of schedule.slice(0, index)) {
       if (slot.start >= earlier.end || slot.end <= earlier.start) continue;
       if (!slot.resource || !earlier.resource || slot.resource.toLowerCase() === earlier.resource.toLowerCase()) {
-        issues.push(`Schedule: ${slot.activity} overlaps ${earlier.activity}${slot.resource && earlier.resource ? ` in ${slot.resource}` : ''}.`);
+        issues.push(`Schedule: ${slot.activity} (${slot.start}–${slot.end}) overlaps ${earlier.activity} (${earlier.start}–${earlier.end})${slot.resource && earlier.resource ? ` in ${slot.resource}` : ''}.`);
       }
     }
   });
-  result.checklist.forEach(item => { if (item.dueDate > brief.date) issues.push(`Checklist: ${item.task} is due after the event.`); });
+  result.checklist.forEach(item => { if (item.dueDate > brief.date) issues.push(`Checklist: ${item.task} is due ${item.dueDate}, after the event on ${brief.date}.`); });
   let totalPaise = 0;
   const budget = result.budget.map(line => {
     if (line.guestCoverage && line.pricing === 'fixed' && line.quantity < brief.guests) issues.push(`Guest coverage: ${line.item} covers ${line.quantity} of ${brief.guests} guests.`);
@@ -34,7 +34,8 @@ export function inspectDraft(value: unknown, brief: EventBrief): { valid: boolea
     if (!Number.isSafeInteger(units) || !Number.isSafeInteger(totalPaise)) issues.push('Budget exceeds the supported numeric range.');
     return { ...line, subtotal: paise / 100 };
   });
-  if (totalPaise > Math.round(brief.budget * 100)) issues.push('Budget exceeds the event limit.');
+  const limitPaise = Math.round(brief.budget * 100);
+  if (totalPaise > limitPaise) issues.push(`Budget: ₹${(totalPaise / 100).toFixed(2)} exceeds ₹${(limitPaise / 100).toFixed(2)} by ₹${((totalPaise - limitPaise) / 100).toFixed(2)}.`);
   const draft: Draft = { schedule: result.schedule, budget, checklist: result.checklist,
     total: totalPaise / 100, remaining: (Math.round(brief.budget * 100) - totalPaise) / 100 };
   return { valid: issues.length === 0, issues, draft };
