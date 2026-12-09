@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { eventTypes, type Draft, type EventBrief, type Plan } from './planning';
 
@@ -9,6 +9,8 @@ const calendar = new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone:
 
 export default function Planner() {
   const [brief, setBrief] = useState<EventBrief | null>(null);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [guestStage, setGuestStage] = useState<string | null>(null);
 
   const [plan, setPlan] = useState<Plan | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -25,12 +27,69 @@ export default function Planner() {
   function clear() {
     pending.current?.abort();
     setBrief(null);
+    setRunId(null); setGuestStage(null);
+    window.localStorage.removeItem('agent-trio-run');
     setPlan(null);
     setDraft(null);
     setReview(null);
     setRevision(null);
     setMessage('');
     setWhatIfGuests(''); setImpact(null); setRepair(null); setRepairReview(null); setImpactMessage('');
+  }
+
+  useEffect(() => {
+    const savedId = window.localStorage.getItem('agent-trio-run');
+    if (!savedId) return;
+    fetch(`/api/run/${savedId}`).then(response => response.ok ? response.json() : null).then(saved => {
+      if (!saved) return;
+      setRunId(saved.id); showRun(saved);
+      setMessage((saved.error ? `${saved.error} Retry this stage.` : null) || (saved.stage === 'complete' ? 'Saved run loaded.' : `Saved run ready to resume: ${saved.stage}.`));
+    }).catch(() => {});
+  }, []);
+
+  function showRun(run: { brief: EventBrief; plan: Plan | null; draft: Draft | null;
+    review: { approved: boolean; issues: string[]; risks: string[] } | null;
+    revision: Draft | null; final_review: { approved: boolean; issues: string[]; risks: string[] } | null;
+    guest_count?: number | null; impact?: { draft: Draft; issues: string[]; addedGuests: number; addedCost: number } | null;
+    guest_repair?: { plan: Plan; draft: Draft; issues: string[] } | null;
+    guest_review?: { approved: boolean; issues: string[]; risks: string[] } | null; guest_stage?: string | null }) {
+    setBrief(run.brief); setPlan(run.plan); setDraft(run.draft);
+    setReview(run.final_review || run.review); setRevision(run.revision);
+    if (run.guest_count) setWhatIfGuests(String(run.guest_count));
+    setImpact(run.impact || null); setRepair(run.guest_repair || null);
+    setRepairReview(run.guest_review || null); setGuestStage(run.guest_stage || null);
+  }
+
+  async function advanceRun(id: string, controller: AbortController) {
+    const labels: Record<string, string> = {
+      mastermind: 'Mastermind is planning…', workhorse: 'Workhorse is drafting…',
+      review: 'Devil’s Advocate is reviewing…', revision: 'Workhorse is revising…',
+      final_review: 'Devil’s Advocate is checking the revision…',
+    };
+    try {
+      for (let step = 0; step < 5; step++) {
+        const response = await fetch(`/api/run/${id}`, { method: 'POST', signal: controller.signal });
+        const run = await response.json();
+        if (controller.signal.aborted) return;
+        if (!response.ok) { setMessage(`${run.error || 'Run paused.'} Retry this stage.`); return; }
+        showRun(run);
+        if (run.stage === 'complete') {
+          const final = run.final_review || run.review;
+          setMessage(final?.approved ? 'Review complete: plan approved.' : 'Review complete: unresolved issues are shown.');
+          return;
+        }
+        setMessage(labels[run.stage] || 'Preparing the next stage…');
+      }
+    } catch { if (!controller.signal.aborted) setMessage('Run paused. Retry this stage.'); }
+  }
+
+  function retrySavedRun() {
+    if (!runId) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setMessage('Resuming saved run…');
+    advanceRun(runId, controller);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -48,6 +107,23 @@ export default function Planner() {
     pending.current = controller;
     setMessage('Preparing your plan…');
     try {
+      const startResponse = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextBrief), signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (startResponse.ok) {
+        const run = await startResponse.json();
+        setRunId(run.id);
+        window.localStorage.setItem('agent-trio-run', run.id);
+        setMessage('Mastermind is planning…');
+        await advanceRun(run.id, controller);
+        return;
+      }
+      const startError = await startResponse.json();
+      if (startResponse.status !== 503 || startError.error !== 'Persistent runs need DATABASE_URL.') {
+        setMessage(startError.error || 'Could not save the run.');
+        return;
+      }
+      setMessage('Preparing a temporary plan…');
       const response = await fetch('/api/plan', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nextBrief), signal: controller.signal,
@@ -127,18 +203,38 @@ export default function Planner() {
     if (!Number.isSafeInteger(newGuests) || newGuests < 1) { setImpactMessage('Enter a positive whole guest count.'); return; }
     setImpactMessage('Calculating guest impact…'); setImpact(null); setRepair(null); setRepairReview(null);
     try {
-      const response = await fetch('/api/impact', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brief, draft: revision || draft, guests: newGuests }) });
+      const response = await fetch(runId ? `/api/run/${runId}/guest` : '/api/impact', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(runId ? { action: 'preview', guests: newGuests } : { brief, draft: revision || draft, guests: newGuests }) });
       const result = await response.json();
       if (!response.ok) { setImpactMessage(result.error); return; }
-      setImpact(result); setImpactMessage('');
+      if (runId) showRun(result);
+      else setImpact(result);
+      setImpactMessage('');
     } catch { setImpactMessage('Could not calculate the impact.'); }
   }
 
   async function repairImpact() {
     if (!brief || !plan || !impact) return;
-    setImpactMessage('Workhorse is repairing the plan…');
+    setImpactMessage(guestStage === 'review_pending' ? 'Devil’s Advocate is reviewing the repaired plan…' : 'Workhorse is repairing the plan…');
     try {
+      if (runId) {
+        let stage = guestStage;
+        if (stage === 'previewed') {
+          const response = await fetch(`/api/run/${runId}/guest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'repair' }) });
+          const result = await response.json();
+          if (!response.ok) { setImpactMessage(result.error); return; }
+          showRun(result); stage = result.guest_stage;
+        }
+        if (stage === 'review_pending') {
+          setImpactMessage('Devil’s Advocate is reviewing the repaired plan…');
+          const response = await fetch(`/api/run/${runId}/guest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'review' }) });
+          const result = await response.json();
+          if (!response.ok) { setImpactMessage(result.error); return; }
+          showRun(result);
+          setImpactMessage(result.guest_review?.approved ? 'Repaired plan approved.' : 'Repaired plan still needs attention.');
+        }
+        return;
+      }
       const newBrief = { ...brief, guests: Number(whatIfGuests) };
       const response = await fetch('/api/repair', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ brief: newBrief, plan, draft: impact.draft, issues: impact.issues }) });
@@ -174,12 +270,13 @@ export default function Planner() {
         <p>{brief.type} on {calendar.format(new Date(brief.date))} for {brief.guests.toLocaleString('en-IN')} {brief.guests === 1 ? 'guest' : 'guests'}, with a budget of {currency.format(brief.budget)}.</p>
       </article>}
       {message && <p>{message}</p>}
+      {runId && (message.includes('Retry this stage.') || message.includes('Saved run ready')) && <button type="button" onClick={retrySavedRun}>Resume saved run</button>}
       {plan && <article><h2>Mastermind plan</h2><h3>Planning tasks</h3>
         <ol>{plan.tasks.map((task, i) => <li key={i}><strong>{task.title}</strong> — {task.detail}</li>)}</ol>
         <h3>Assumptions</h3>
         {plan.assumptions.length ? <ul>{plan.assumptions.map((item, i) => <li key={i}>{item}</li>)}</ul> : <p>None listed.</p>}
       </article>}
-      {plan && !draft && brief && <button type="button" onClick={retryWorkhorse}>Retry Workhorse from saved Mastermind plan</button>}
+      {!runId && plan && !draft && brief && <button type="button" onClick={retryWorkhorse}>Retry Workhorse from saved Mastermind plan</button>}
       {draft && <article><h2>Workhorse draft</h2>
         <h3>Schedule</h3>
         <ol>{draft.schedule.map((slot, i) => <li key={i}>{slot.start}–{slot.end} · {slot.activity}{slot.resource && ` · ${slot.resource}`}</li>)}</ol>
@@ -204,7 +301,7 @@ export default function Planner() {
         {impact && <div><p>{impact.addedGuests >= 0 ? '+' : ''}{impact.addedGuests} guests · {impact.addedCost >= 0 ? '+' : ''}{currency.format(impact.addedCost)} estimated cost</p>
           <p>New total: {currency.format(impact.draft.total)} · {impact.draft.remaining < 0 ? `Over budget: ${currency.format(-impact.draft.remaining)}` : `Remaining: ${currency.format(impact.draft.remaining)}`}</p>
           {impact.issues.length > 0 && <ul>{impact.issues.map((item, i) => <li key={i}>{item}</li>)}</ul>}
-          <button type="button" onClick={repairImpact}>Repair plan with Workhorse</button></div>}
+          {guestStage !== 'complete' && <button type="button" onClick={repairImpact}>{guestStage === 'review_pending' ? 'Resume guest review' : 'Repair plan with Workhorse'}</button>}</div>}
         {impactMessage && <p role="status">{impactMessage}</p>}
         {repair && <div><h3>Updated planning tasks for {whatIfGuests} guests</h3><ol>{repair.plan.tasks.map((task, i) => <li key={i}><strong>{task.title}</strong> — {task.detail}</li>)}</ol><h3>Updated assumptions</h3><ul>{repair.plan.assumptions.map((item, i) => <li key={i}>{item}</li>)}</ul><h3>Repaired schedule</h3><ol>{repair.draft.schedule.map((slot, i) => <li key={i}>{slot.start}–{slot.end} · {slot.activity}{slot.resource && ` · ${slot.resource}`}</li>)}</ol>
           <h3>Repaired budget</h3><ul>{repair.draft.budget.map((line, i) => <li key={i}>{line.item}: {currency.format(line.subtotal)}</li>)}</ul>
