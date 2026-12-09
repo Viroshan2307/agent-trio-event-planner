@@ -24,5 +24,5 @@ assert.equal(result.addedGuests, 20);
 assert.equal(result.addedCost, 3000);
 assert.equal(result.draft.total, 31000);
 assert.equal(result.draft.remaining, -1000);
-assert.deepEqual(result.issues, ['Budget exceeds the event limit.']);
+assert.deepEqual(result.issues, ['Budget: ₹31000.00 exceeds ₹30000.00 by ₹1000.00.']);
 console.log('Guest impact and separate-room overlap checks passed.');
