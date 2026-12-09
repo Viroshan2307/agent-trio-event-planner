@@ -78,6 +78,24 @@ export default function Planner() {
     }
   }
 
+  async function retryWorkhorse() {
+    if (!brief || !plan) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setMessage('Retrying the Workhorse draft…');
+    try {
+      const response = await fetch('/api/workhorse', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brief, plan }), signal: controller.signal });
+      const result = await response.json();
+      if (controller.signal.aborted) return;
+      if (!response.ok) { setMessage(result.error || 'Workhorse retry failed.'); return; }
+      setDraft(result);
+      setMessage('Devil’s Advocate is reviewing…');
+      await runReview(brief, plan, result, controller);
+    } catch { if (!controller.signal.aborted) setMessage('Workhorse retry could not finish.'); }
+  }
+
   async function runReview(nextBrief: EventBrief, nextPlan: Plan, currentDraft: Draft, controller: AbortController, revisedOnce = false) {
     try {
       const response = await fetch('/api/review', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -161,6 +179,7 @@ export default function Planner() {
         <h3>Assumptions</h3>
         {plan.assumptions.length ? <ul>{plan.assumptions.map((item, i) => <li key={i}>{item}</li>)}</ul> : <p>None listed.</p>}
       </article>}
+      {plan && !draft && brief && <button type="button" onClick={retryWorkhorse}>Retry Workhorse from saved Mastermind plan</button>}
       {draft && <article><h2>Workhorse draft</h2>
         <h3>Schedule</h3>
         <ol>{draft.schedule.map((slot, i) => <li key={i}>{slot.start}–{slot.end} · {slot.activity}{slot.resource && ` · ${slot.resource}`}</li>)}</ol>
