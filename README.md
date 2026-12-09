@@ -1,28 +1,61 @@
-# Agent Trio Event Planner
+# Agent Trio — AI Event Planner
 
-A minimal Next.js and TypeScript event planner. Use Node.js 20.9 or newer.
+Plan an event with three AI roles that draft, check, and improve the result. Enter an event type, date, budget, and guest count to get a schedule, itemized budget, and checklist.
 
-- Install dependencies with `npm ci`.
-- Run locally with `npm run dev` and open port 3000.
-- Build for production with `npm run build`, then serve with `npm start`.
-- With the app running, execute `python tests/test_planner.py` for the browser smoke test. Install Python Playwright and its Chromium browser first if they are not available. Set `PLANNER_URL` to test a different server.
+**[Open the live app](https://agent-trio-event-planner-two.vercel.app/)**
 
-The server-side Mastermind stage uses `GEMINI_API_KEY`. The default model is `gemini-3.5-flash-lite`; set `GEMINI_MODEL` to select another available model. Set it in the server environment and allow outbound HTTPS to `generativelanguage.googleapis.com`. Submitting the form sends the four event details to Gemini and displays planning tasks and assumptions below the summary.
+## Try it in four steps
 
-After Mastermind succeeds, the form sends the event brief and plan to `POST /api/workhorse`. This second Gemini call drafts the event schedule, budget, and checklist. The server validates the draft and calculates each subtotal in paise. Fixed lines use quantity × unit cost. Per-guest lines also multiply by guest count. The Mastermind plan stays visible while Workhorse runs and if it fails; retrying Workhorse does not rerun Mastermind.
+1. Open the live app.
+2. Choose an event type and enter its date, budget in rupees, and number of guests.
+3. Select **Create plan**. Wait as the three roles build and review the plan.
+4. Read the schedule, budget, checklist, and any issues that still need attention.
 
-After Workhorse, Devil's Advocate checks the draft and the server independently checks overlaps, due dates, and budget. Workhorse revises once when issues are found; the revision receives a final review. A failed review keeps the draft visible and offers Retry review. Do not publish GEMINI_API_KEY to the browser.
+If a Gemini request fails, use the retry button shown in the app. AI output can vary, so check the final details before using a plan.
 
-## Judge demo
+### Try the guest-count demo
 
-Create a College workshop for 100 guests with a ₹30,000 limit. After the reviewed plan appears, enter 120 in **What if guest count changes?** and choose **Preview cost without AI**. Fixed costs stay fixed, per-guest costs scale, and the exact budget shortfall appears. Choose **Repair plan with Workhorse** to update the planning tasks and draft for the new guest count, then get a final review. The preview needs no model call; repair and review do.
+Create a **College workshop** for **100 guests** with a **₹30,000** budget. When the draft appears, enter **120** under **What if guest count changes?** and select **Preview cost without AI**. The app recalculates per-guest costs and shows the new total and any budget shortfall. Select **Repair plan with Workhorse** to request an updated plan and review. The cost preview itself does not call Gemini; repair and review do.
 
-The schedule can identify a resource per activity. Two activities can overlap when both identify different resources; missing resource information is conservatively treated as a possible conflict. Fixed quantity lines can identify `guestCoverage` to flag too few items when attendance grows.
+## How it works
 
+| Role | What it does |
+| --- | --- |
+| **Mastermind** | Breaks the event into planning tasks and lists assumptions. |
+| **Workhorse** | Creates the schedule, itemized budget, and checklist. It can revise the draft once after review. |
+| **Devil’s Advocate** | Looks for practical issues and risks and requests fixes. |
 
-## Saved runs (optional database)
+The server also calculates budget totals and checks dates and schedule conflicts. The reviewed plan may still show unresolved issues when one revision cannot solve everything.
 
-Set `DATABASE_URL` to a Neon Postgres connection string in the Vercel project's server-side environment variables. The app creates its single `planner_runs` table on the first run. With a database connected, `/api/run` creates a UUID run and the server controls Mastermind → Workhorse → review → at most one revision → final review. Each completed stage is saved. Failed stages can be resumed without repeating earlier Gemini calls, and the browser remembers the run ID for reloads. Concurrent stage requests use a short database lease.
+## Run it on your computer
 
-Without `DATABASE_URL`, the existing Gemini-only browser workflow remains available; it keeps progress only until the page is reloaded. Guest-count previews, repairs, and their final reviews are stored with the run when the database is configured. Without a database, guest changes live only in the browser. The database path still needs a live test against a configured Neon instance. Database service setup is required for persistent history. Never commit the connection string or API key to GitHub.
+You need **Node.js 20.9 or newer** and a [Gemini API key](https://aistudio.google.com/apikey).
 
+1. Download or clone this repository.
+2. In the project folder, install dependencies:
+   ```bash
+   npm ci
+   ```
+3. Create a file named `.env.local` in the project folder and add:
+   ```env
+   GEMINI_API_KEY=your_key_here
+   ```
+4. Start the app:
+   ```bash
+   npm run dev
+   ```
+5. Open [http://localhost:3000](http://localhost:3000).
+
+Keep your API key private. Do not put `.env.local` or your key in a GitHub commit. To check the production build locally, run `npm run build` and then `npm start`.
+
+## Deploy on Vercel
+
+Import this repository into Vercel as a **Next.js** project. Add `GEMINI_API_KEY` in the project's **Environment Variables**, then deploy. The key must be set on the server; it is never needed in the browser. The default model is `gemini-3.5-flash-lite`; `GEMINI_MODEL` can select another available Gemini model.
+
+## Saved runs (optional)
+
+The live demo works with Gemini alone. Without a database, plans stay in the current browser page and are lost on reload. If you later add a Neon Postgres `DATABASE_URL` as a server-side environment variable, the app can save completed stages and resume a run after a reload or failed stage. This database mode has not yet been tested with a live Neon connection. Never commit the database URL.
+
+## Tech
+
+Next.js, React, TypeScript, Gemini, and server-side validation. Neon Postgres is optional.
