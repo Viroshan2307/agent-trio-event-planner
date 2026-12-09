@@ -17,7 +17,7 @@ export default function Planner() {
   const [message, setMessage] = useState('');
   const [whatIfGuests, setWhatIfGuests] = useState('');
   const [impact, setImpact] = useState<{ draft: Draft; issues: string[]; addedGuests: number; addedCost: number } | null>(null);
-  const [repair, setRepair] = useState<{ draft: Draft; issues: string[] } | null>(null);
+  const [repair, setRepair] = useState<{ plan: Plan; draft: Draft; issues: string[] } | null>(null);
   const [impactMessage, setImpactMessage] = useState('');
   const [repairReview, setRepairReview] = useState<{ approved: boolean; issues: string[]; risks: string[] } | null>(null);
   const pending = useRef<AbortController | null>(null);
@@ -147,7 +147,7 @@ export default function Planner() {
       setRepair(result);
       setImpactMessage('Devil’s Advocate is reviewing the repaired plan…');
       const reviewResponse = await fetch('/api/review', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brief: newBrief, plan, draft: result.draft }) });
+        body: JSON.stringify({ brief: newBrief, plan: result.plan, draft: result.draft }) });
       const reviewed = await reviewResponse.json();
       if (!reviewResponse.ok) { setImpactMessage(reviewed.error || 'The repaired plan could not be reviewed.'); return; }
       setRepairReview(reviewed);
@@ -206,7 +206,7 @@ export default function Planner() {
           {impact.issues.length > 0 && <ul>{impact.issues.map((item, i) => <li key={i}>{item}</li>)}</ul>}
           <button type="button" onClick={repairImpact}>Repair plan with Workhorse</button></div>}
         {impactMessage && <p role="status">{impactMessage}</p>}
-        {repair && <div><h3>Repaired schedule</h3><ol>{repair.draft.schedule.map((slot, i) => <li key={i}>{slot.start}–{slot.end} · {slot.activity}{slot.resource && ` · ${slot.resource}`}</li>)}</ol>
+        {repair && <div><h3>Updated planning tasks for {whatIfGuests} guests</h3><ol>{repair.plan.tasks.map((task, i) => <li key={i}><strong>{task.title}</strong> — {task.detail}</li>)}</ol><h3>Updated assumptions</h3><ul>{repair.plan.assumptions.map((item, i) => <li key={i}>{item}</li>)}</ul><h3>Repaired schedule</h3><ol>{repair.draft.schedule.map((slot, i) => <li key={i}>{slot.start}–{slot.end} · {slot.activity}{slot.resource && ` · ${slot.resource}`}</li>)}</ol>
           <h3>Repaired budget</h3><ul>{repair.draft.budget.map((line, i) => <li key={i}>{line.item}: {currency.format(line.subtotal)}</li>)}</ul>
           <p>Total: {currency.format(repair.draft.total)} · Remaining: {currency.format(repair.draft.remaining)}</p>
           <h3>Checklist</h3><ul>{repair.draft.checklist.map((item, i) => <li key={i}>{item.task} · {item.owner} · Due {item.dueDate}</li>)}</ul>
